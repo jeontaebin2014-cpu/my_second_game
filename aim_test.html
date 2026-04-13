@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>프로 에임 트레이너 v3 - 훈련장</title>
+    <style>
+        body { margin: 0; background: #111; color: white; font-family: 'Apple SD Gothic Neo', sans-serif; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+        .ui { margin-bottom: 15px; font-size: 22px; display: flex; gap: 20px; z-index: 10; }
+        canvas { 
+            background: #1e272e; 
+            border: 4px solid #485e74; 
+            cursor: crosshair; 
+            box-shadow: 0 0 40px rgba(0,0,0,0.8);
+            border-radius: 4px;
+        }
+        .controls { margin-top: 15px; display: flex; gap: 10px; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; background: #3498db; border: none; color: white; border-radius: 5px; transition: 0.2s; font-weight: bold; }
+        button:hover { background: #2980b9; }
+        button.active { background: #e74c3c; }
+        .info { margin-top: 10px; color: #aaa; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <div class="ui">
+        <div>점수: <span id="score" style="color: #f1c40f;">0</span></div>
+        <div>모드: <span id="modeText" style="color: #2ecc71;">스나이핑</span></div>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <div class="controls">
+        <button id="flickBtn" class="active" onclick="setMode('flick')">스나이핑</button>
+        <button id="trackBtn" onclick="setMode('track')">트래킹</button>
+        <button onclick="resetGame()" style="background: #7f8c8d;">초기화</button>
+    </div>
+    <div class="info">구조물 뒤로 숨는 타겟을 노려보세요!</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const modeText = document.getElementById('modeText');
+
+        canvas.width = 1000;
+        canvas.height = 600;
+
+        let score = 0;
+        let mode = 'flick';
+        let target = { x: 500, y: 300, radius: 15, vx: 5, vy: 5 };
+        
+        // 구조물(장애물) 데이터
+        const obstacles = [
+            { x: 150, y: 100, w: 60, h: 200, color: '#4b6584' }, // 왼쪽 기둥
+            { x: 750, y: 300, w: 80, h: 250, color: '#4b6584' }, // 오른쪽 기둥
+            { x: 400, y: 250, w: 200, h: 100, color: '#3d4b5f' }, // 중앙 박스
+            { x: 0, y: 550, w: 1000, h: 50, color: '#2f3542' }    // 바닥 지형
+        ];
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(freq, type, dur) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + dur);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + dur);
+        }
+
+        function drawBackground() {
+            // 배경 그라데이션
+            let grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, "#1e272e");
+            grad.addColorStop(1, "#2f3542");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 격자무늬
+            ctx.strokeStyle = "rgba(255,255,255,0.05)";
+            ctx.lineWidth = 1;
+            for(let i=0; i<canvas.width; i+=50) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,canvas.height); ctx.stroke(); }
+            for(let i=0; i<canvas.height; i+=50) { ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(canvas.width,i); ctx.stroke(); }
+
+            // 구조물 그리기
+            obstacles.forEach(ob => {
+                ctx.fillStyle = ob.color;
+                ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
+                // 테두리 강조
+                ctx.strokeStyle = "#57606f";
+                ctx.strokeRect(ob.x, ob.y, ob.w, ob.h);
+            });
+        }
+
+        function update() {
+            drawBackground();
+            
+            // 타겟 그리기 (구조물보다 뒤에 그리고 싶으면 위로, 앞에 그리고 싶으면 아래로)
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = mode === 'flick' ? "#ff4757" : "#1e90ff";
+            ctx.beginPath();
+            ctx.arc(target.x, target.y, target.radius, 0, Math.PI * 2);
+            ctx.fillStyle = mode === 'flick' ? "#ff4757" : "#1e90ff";
+            ctx.fill();
+            ctx.closePath();
+            ctx.shadowBlur = 0;
+
+            if (mode === 'track') {
+                target.x += target.vx;
+                target.y += target.vy;
+                if (target.x - target.radius < 0 || target.x + target.radius > canvas.width) target.vx *= -1;
+                if (target.y - target.radius < 0 || target.y + target.radius > canvas.height) target.vy *= -1;
+            }
+
+            requestAnimationFrame(update);
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (mode !== 'flick') return;
+
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            // 구조물 클릭 체크 (구조물을 쏘면 팅! 소리만 나고 점수 안오름)
+            let hitObstacle = false;
+            obstacles.forEach(ob => {
+                if(mouseX > ob.x && mouseX < ob.x + ob.w && mouseY > ob.y && mouseY < ob.y + ob.h) hitObstacle = true;
+            });
+
+            const dist = Math.hypot(mouseX - target.x, mouseY - target.y);
+
+            if (!hitObstacle && dist < target.radius) {
+                score += 100;
+                playSound(800, 'sine', 0.1);
+                moveTargetRandomly();
+            } else {
+                playSound(200, 'triangle', 0.1);
+            }
+            scoreElement.innerText = score;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (mode !== 'track') return;
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            
+            // 구조물에 가려졌는지 체크
+            let hidden = false;
+            obstacles.forEach(ob => {
+                if(target.x > ob.x && target.x < ob.x + ob.w && target.y > ob.y && target.y < ob.y + ob.h) hidden = true;
+            });
+
+            const dist = Math.hypot(mouseX - target.x, mouseY - target.y);
+            if (!hidden && dist < target.radius) {
+                score += 1;
+                scoreElement.innerText = score;
+            }
+        });
+
+        function moveTargetRandomly() {
+            target.x = Math.random() * (canvas.width - 60) + 30;
+            target.y = Math.random() * (canvas.height - 60) + 30;
+        }
+
+        function setMode(m) {
+            mode = m;
+            modeText.innerText = mode === 'flick' ? "스나이핑" : "트래킹";
+            document.getElementById('flickBtn').className = mode === 'flick' ? 'active' : '';
+            document.getElementById('trackBtn').className = mode === 'track' ? 'active' : '';
+            resetGame();
+        }
+
+        function resetGame() {
+            score = 0; scoreElement.innerText = score;
+            moveTargetRandomly();
+            if (mode === 'track') {
+                target.vx = (Math.random() - 0.5) * 12;
+                target.vy = (Math.random() - 0.5) * 12;
+            }
+        }
+        update();
+    </script>
+</body>
+</html>
